@@ -7,9 +7,14 @@ import { GameScreen } from '@/components/game/game-screen'
 import { Button } from '@/components/ui/button'
 import { localDraft, newLocalDraft } from '@/lib/drafts'
 import { GameModel, useGame } from '@/lib/game-model'
+import { GameClock, parseTimeControl } from '@/lib/chess/clock'
+import type { Color } from '@/lib/chess/types'
 import { updateSettings, useSettings } from '@/lib/settings'
 
 export const Route = createFileRoute('/play/local')({
+  validateSearch: (search: Record<string, unknown>) => ({
+    time: parseTimeControl(search.time),
+  }),
   ssr: false,
   head: () => ({ meta: [{ title: 'Pass & play · Grandmaster Analyzer' }] }),
   pendingComponent: BoardSkeleton,
@@ -19,10 +24,12 @@ export const Route = createFileRoute('/play/local')({
 const PLAYERS = { w: { name: 'White' }, b: { name: 'Black' } }
 
 export function LocalGame() {
-  const [model] = useState(() => {
-    const draft = localDraft.get() ?? newLocalDraft()
-    return new GameModel(draft.moves, draft.id)
-  })
+  const { time } = Route.useSearch()
+  const [draft] = useState(() => localDraft.get() ?? newLocalDraft(time))
+  const [model] = useState(() => new GameModel(draft.moves, draft.id))
+  const [clock] = useState(
+    () => new GameClock(draft.timeControl, model.get().turn),
+  )
   const game = useGame(model)
   const { autoFlip } = useSettings()
 
@@ -30,9 +37,13 @@ export function LocalGame() {
     localDraft.set(
       game.result
         ? null
-        : { id: game.id, moves: game.plies.map((p) => p.uci) },
+        : {
+            id: game.id,
+            moves: game.plies.map((p) => p.uci),
+            timeControl: draft.timeControl,
+          },
     )
-  }, [game])
+  }, [game, draft.timeControl])
 
   return (
     <GameScreen
@@ -43,6 +54,9 @@ export function LocalGame() {
       userColor={null}
       canMove
       autoFlip={autoFlip}
+      clock={clock}
+      onTimeout={(color) => model.timeout(color)}
+      onAddTime={(color: Color) => clock.addTime(color, 15_000)}
       onMove={(uci) => model.play(uci)}
       actions={
         <>
@@ -85,7 +99,10 @@ export function LocalGame() {
           <Button
             variant="secondary"
             className="h-11"
-            onClick={() => model.reset()}
+            onClick={() => {
+              model.reset()
+              clock.reset('w')
+            }}
           >
             New game
           </Button>
